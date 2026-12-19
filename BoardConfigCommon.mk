@@ -21,7 +21,7 @@ TARGET_ARCH_VARIANT := armv8-a
 TARGET_CPU_VARIANT := generic
 TARGET_CPU_ABI := arm64-v8a
 TARGET_CPU_ABI2 :=
-TARGET_BOOTLOADER_BOARD_NAME := trusty_$(TARGET_ARCH)
+TARGET_BOOTLOADER_BOARD_NAME ?= trusty_$(TARGET_ARCH)
 
 TARGET_2ND_ARCH := arm
 TARGET_2ND_ARCH_VARIANT := armv8-a
@@ -45,7 +45,7 @@ BOARD_IMG_USE_RAMDISK := true
 BOARD_RAMDISK_USE_LZ4 := false
 BOARD_USES_GENERIC_KERNEL_IMAGE := true
 
-TARGET_KERNEL_USE ?= 6.12
+TARGET_KERNEL_USE ?= 6.18
 TARGET_KERNEL_ARCH ?= $(TARGET_ARCH)
 TARGET_KERNEL_PATH ?= kernel/prebuilts/$(TARGET_KERNEL_USE)/$(TARGET_KERNEL_ARCH)/kernel-$(TARGET_KERNEL_USE)
 
@@ -54,7 +54,7 @@ PRODUCT_COPY_FILES += $(TARGET_KERNEL_PATH):kernel
 
 # Distribute kernel image. Normally the kernel would be in boot.img,
 # but because we do not use a boot.img we need to dist the kernel image itself.
-ifneq ($(filter $(TARGET_PRODUCT), qemu_trusty_arm64),)
+ifneq ($(filter $(TARGET_PRODUCT), qemu_trusty_arm64 qemu_trusty_extended_arm64),)
 $(call dist-for-goals, dist_files, $(PRODUCT_OUT)/kernel)
 endif
 
@@ -92,6 +92,10 @@ RAMDISK_TRUSTY_MODULES := \
     trusty-test.ko \
     trusty-virtio.ko \
 
+# GKI >=6.18 will have a required pkvm-dma-buf-heap.ko
+RAMDISK_TRUSTY_MODULES += \
+    $(notdir $(wildcard $(TRUSTY_MODULES_PATH)/pkvm-dma-buf-heap.ko)) \
+
 # Trusty modules should come after virtual device modules to preserve virtio
 # device numbering and /dev devices names, which we rely on for the rpmb and
 # test-runner virtio console ports.
@@ -111,12 +115,12 @@ BOARD_DO_NOT_STRIP_GENERIC_RAMDISK_MODULES := true
 BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES := true
 
 TARGET_USERIMAGES_USE_EXT4 := true
-BOARD_SYSTEMIMAGE_PARTITION_SIZE := 536870912 # 512M
+BOARD_SYSTEMIMAGE_PARTITION_SIZE ?= 536870912 # 512M
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 536870912 # 512M (allows to store the ~100MB trusty_test_vm.elf)
 TARGET_COPY_OUT_VENDOR := vendor
 # ~100 MB vendor image. Please adjust system image / vendor image sizes
 # when finalizing them.
-BOARD_VENDORIMAGE_PARTITION_SIZE := 67108864 # 64M
+BOARD_VENDORIMAGE_PARTITION_SIZE ?= 71303168 # 68M
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_FLASH_BLOCK_SIZE := 512
 TARGET_USERIMAGES_SPARSE_EXT_DISABLED := true

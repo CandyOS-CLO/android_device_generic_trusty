@@ -49,6 +49,8 @@ cc_binary {
         // section corrupts the integrity of the security VM, preventing it from
         // loading. This flag prevents the creation of that section.
         "-Wl,--pack-dyn-relocs=none",
+        // Fixes -z bti-report: file does not have GNU_PROPERTY_AARCH64_FEATURE_1_BTI property
+        "-Wl,-z,bti-report=none",
     ],
     sanitize: {
         memtag_heap: false,
@@ -178,4 +180,31 @@ prebuilt_etc {
     vendor: true,
     relative_install_path: "vm/trusty_vm",
     filename: "memshare_vm_instance_id",
+}
+
+prebuilt_etc {
+    name: "com.google.trusty.memshare_vm.rc",
+    src: "com.google.trusty.memshare_vm.rc",
+    vendor: true,
+}
+
+apex {
+    name: "com.google.trusty.memshare_vm",
+    manifest: "apex_manifest.json",
+    file_contexts: "file_contexts",
+    key: "com.google.trusty-qemu.apex.key",
+    certificate: ":com.google.trusty-qemu.apex.certificate",
+    prebuilts: [
+        "com.google.trusty.memshare_vm.rc",
+    ],
+    vendor: true,
+    updatable: false,
+}
+
+prebuilt_etc {
+    name: "vendor_trusty_vm_profiles.json",
+    src: "vm_profiles.json",
+    filename: "vm_profiles.json",
+    vendor: true,
+    sub_dir: "avf",
 }

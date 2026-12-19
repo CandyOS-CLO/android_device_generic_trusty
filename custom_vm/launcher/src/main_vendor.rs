@@ -13,26 +13,27 @@
 // limitations under the License.
 //! vendor_trusty_vm_launcher
 //use rustutils::android::system_properties;
+use android_logger::Config;
 use anyhow::{bail, ensure, Context, Result};
 use avf_bindgen::{
-    AVirtualMachine, AVirtualMachineMemoryMappingAttributes, AVirtualMachineRawConfig_create,
+    AVirtualMachine, AVirtualMachineMemoryMappingAttributes,
+    AVirtualMachineRawConfig_addTeeService, AVirtualMachineRawConfig_create,
     AVirtualMachineRawConfig_setInstanceId, AVirtualMachineRawConfig_setKernel,
     AVirtualMachineRawConfig_setMemoryMiB, AVirtualMachineRawConfig_setName,
-    AVirtualMachineRawConfig_setProtectedVm, AVirtualMachine_addAccessor,
-    AVirtualMachine_addMemoryMapping, AVirtualMachine_createRaw, AVirtualMachine_destroy,
-    AVirtualMachine_removeMemoryMapping, AVirtualMachine_start, AVirtualizationService_create,
-    AVirtualizationService_destroy,
+    AVirtualMachineRawConfig_setProfileName, AVirtualMachineRawConfig_setProtectedVm,
+    AVirtualMachine_addAccessor, AVirtualMachine_addMemoryMapping, AVirtualMachine_createRaw,
+    AVirtualMachine_destroy, AVirtualMachine_removeMemoryMapping, AVirtualMachine_start,
+    AVirtualizationService_create, AVirtualizationService_destroy,
 };
 use binder::{self, ParcelFileDescriptor, ProcessState};
 use clap::Parser;
-use env_logger::Builder;
 use hypervisor_props::is_protected_vm_supported;
 use log::{info, warn, LevelFilter};
 use memshare_launcher::{self, MemShareError, MemShareVm};
 use serde::Deserialize;
 use std::ffi::CString;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Read;
 use std::os::fd::{AsRawFd, IntoRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -114,28 +115,22 @@ pub struct Args {
     /// Path to a file containing the VM instance ID.
     #[arg(long, value_name = "FILE")]
     vm_instance_id: Option<PathBuf>,
+    /// TEE services that the VM can access.
+    #[arg(long, value_name = "TEE_SERVICE")]
+    tee_services: Vec<String>,
+    /// Name of the VM profile for CPU scheduling.
+    #[arg(long)]
+    profile_name: Option<String>,
 }
 
 fn main() -> Result<()> {
-    info!("memshare vendor launcher started");
     let args = Args::parse();
-    const BINARY_NAME: &str = "vendor_trusty_vm_launcher";
-    let vm_name = args.name.to_owned();
-    Builder::new()
-        // Set the default log level if not configured via RUST_LOG
-        .filter_level(LevelFilter::Info)
-        .format(move |buf, record| {
-            writeln!(
-                buf,
-                // Format: "[LEVEL] binary_name:vm_name: log_message"
-                "[{}] {}:{}: {}",
-                record.level(),
-                BINARY_NAME,
-                vm_name,
-                record.args()
-            )
-        })
-        .init();
+    let vm_name = args.name.as_str();
+    android_logger::init_once(
+        Config::default().with_tag(vm_name).with_max_level(LevelFilter::Info),
+    );
+    info!("memshare vendor launcher started");
+
     let protected_vm = if is_protected_vm_supported().unwrap_or(false) {
         args.protected
     } else {
@@ -153,8 +148,7 @@ fn main() -> Result<()> {
         instance_id[0..4].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
         instance_id
     };
-    let console_out = create_log_writer(&args.name)?;
-    let log_out = console_out.try_clone().context("Failed to clone console_out fd for log_out")?;
+
     // SAFETY: AVirtualMachineRawConfig_create() isn't unsafe but rust_bindgen forces it to be seen
     // as unsafe
     let config = unsafe { AVirtualMachineRawConfig_create() };
@@ -169,6 +163,26 @@ fn main() -> Result<()> {
         AVirtualMachineRawConfig_setProtectedVm(config, protected_vm);
         AVirtualMachineRawConfig_setMemoryMiB(config, args.memory_size_mib);
         AVirtualMachineRawConfig_setInstanceId(config, instance_id.as_ptr(), instance_id.len());
+        if let Some(profile_name) = args.profile_name {
+            let profile_name_cstr = CString::new(profile_name)
+                .expect("CString::new failed: profile_name contained internal null byte");
+            // SAFETY: `profile_name_cstr` is valid during the call; `setProfileName` copies it
+            // internally.
+            AVirtualMachineRawConfig_setProfileName(config, profile_name_cstr.as_ptr());
+        }
+        for tee_service in args.tee_services {
+            if !tee_service.starts_with("vendor") {
+                log::error!("Only vendor TEE services are allowed, skipping: {}", tee_service);
+                continue;
+            }
+            log::info!("Adding TEE service: {}", tee_service);
+            let tee_service_cstr = CString::new(tee_service)
+                .context("CString::new failed: TEE service name contained internal null byte")?;
+            // SAFETY: `tee_service_cstr` is valid at this point.
+            // `AVirtualMachineRawConfig_addTeeService` only needs `tee_service_cstr` to be valid
+            // during the call lifetime because it creates a copy of it
+            AVirtualMachineRawConfig_addTeeService(config, tee_service_cstr.as_ptr());
+        }
     }
     let mut vm = std::ptr::null_mut();
     let mut service = std::ptr::null_mut();
@@ -185,11 +199,11 @@ fn main() -> Result<()> {
         // SAFETY: &mut vm is a valid pointer to *AVirtualMachine
         unsafe {
             AVirtualMachine_createRaw(
-                service,
-                config,
-                console_out.as_raw_fd(), // console_out
-                -1,                      // console_in
-                log_out.as_raw_fd(),     // log
+                service, config,
+                // VM log forwarding is managed directly by virtmgr when passing -1 as fd
+                -1, // console_out
+                -1, // console_in
+                -1, // log
                 &mut vm,
             )
         } == 0,
@@ -291,27 +305,4 @@ fn parse_rpc_service_configs(path: &Path) -> Result<Vec<RpcServiceConfig>> {
     let file =
         File::open(path).with_context(|| format!("open RPC services config at '{path:?}'"))?;
     serde_json::from_reader(file).with_context(|| format!("parse JSON from '{path:?}'"))
-}
-
-/// Creates a pipe and spawns a thread to forward the VM's output to stdout.
-fn create_log_writer(prefix: &str) -> Result<File> {
-    let (reader_fd, writer_fd) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC)
-        .context("Failed to create pipe for VM output")?;
-    let reader = File::from(reader_fd);
-    let writer = File::from(writer_fd);
-
-    std::thread::Builder::new()
-        .name(format!("vm-log-{prefix}"))
-        .spawn(move || {
-            let reader = BufReader::new(reader);
-            for line in reader.lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                // Prefix guest logs to distinguish them from launcher logs
-                info!("vm: {line}");
-            }
-        })
-        .context("Failed to spawn VM logging thread")?;
-    Ok(writer)
 }

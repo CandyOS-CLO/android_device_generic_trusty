@@ -28,6 +28,26 @@ PRODUCT_SOONG_NAMESPACES += \
 	device/generic/trusty \
 
 # select minimal set of services from build/make/target/product/base_system.mk
+
+# Bionic
+ifeq ($(RELEASE_DEPRECATE_RUNTIME_APEX),true)
+PRODUCT_PACKAGES += \
+    libc \
+    libdl \
+    libdl_android \
+    libm \
+    linkerconfig \
+    crash_dump
+else
+PRODUCT_PACKAGES += \
+    com.android.runtime \
+    libc.bootstrap \
+    libdl.bootstrap \
+    libdl_android.bootstrap \
+    libm.bootstrap
+endif # RELEASE_DEPRECATE_RUNTIME_APEX
+
+# Additional packages
 PRODUCT_PACKAGES += \
     aconfigd-system \
     adbd_system_api \
@@ -49,7 +69,6 @@ PRODUCT_PACKAGES += \
     com.android.art \
     com.android.i18n \
     com.android.os.statsd \
-    com.android.runtime \
     com.android.sdkext \
     com.android.tethering \
     dhcpclient \
@@ -62,18 +81,15 @@ PRODUCT_PACKAGES += \
     keymaster_soft_wrapped_attestation_keys.xml \
     keystore2 \
     libandroid_servers \
-    libc.bootstrap \
-    libdl.bootstrap \
-    libdl_android.bootstrap \
-    libm.bootstrap \
     linker \
     linker64 \
     logcat \
     logd \
     logwrapper \
     mediaserver \
-    mdnsd \
     microdroid_vendor_trusty \
+    modprobe \
+    modprobe_ramdisk \
     odsign \
     perfetto \
     perfetto-extras \
@@ -130,10 +146,9 @@ PRODUCT_PACKAGES += \
 # Skip VINTF checks for kernel configs
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 
-# Ensure boringssl NIAP check won't reboot us
+# Ensure boringssl NIAP check won't reboot us (Conscrypt APEX is still needed)
 PRODUCT_PACKAGES += \
     com.android.conscrypt \
-    boringssl_self_test \
 
 # SELinux packages are added as dependencies of the selinux_policy
 # phony package.
@@ -148,6 +163,7 @@ PRODUCT_HOST_PACKAGES += \
     sload_f2fs \
     toybox \
     trusty_metrics_atoms_protoc_plugin \
+    memshare_vms_tokens.bin \
 
 PRODUCT_PACKAGES += init.usb.rc init.usb.configfs.rc init.boot_status.rc
 
@@ -157,9 +173,7 @@ PRODUCT_AVF_MICRODROID_GUEST_GKI_VERSION := android16_612
 MICRODROID_VENDOR_IMAGE_MODULE := microdroid_vendor_trusty
 
 PRODUCT_COPY_FILES += \
-    device/generic/trusty/fstab.trusty:$(TARGET_COPY_OUT_RAMDISK)/fstab.qemu_trusty \
-    device/generic/trusty/fstab.trusty:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.qemu_trusty \
-    device/generic/trusty/init.qemu_trusty_base.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qemu_trusty.rc \
+    device/generic/trusty/init.qemu_trusty_base.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qemu_trusty_base.rc \
     device/generic/trusty/ueventd.qemu_trusty.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
     system/core/libprocessgroup/profiles/task_profiles.json:$(TARGET_COPY_OUT_VENDOR)/etc/task_profiles.json \
 
@@ -189,7 +203,11 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
 
 endif
 
-TRUSTY_SYSTEM_VM_INCLUDE_MEMSHARE_EXAMPLE ?= false
+TRUSTY_SYSTEM_VM_INCLUDE_MEMSHARE_EXAMPLE ?= true
+
+ifeq ($(ENABLE_WV_VM_DECRYPTION), false)
+    $(call soong_config_set_bool, trusty_system_vm, enable_wv_vm_decryption, false)
+endif
 
 KEYMINT_HAL_VENDOR_APEX_SELECT ?= true
 TRUSTY_KEYMINT_IMPL ?= rust
@@ -200,6 +218,7 @@ ifeq ($(TRUSTY_SYSTEM_VM), enabled_with_placeholder_trusted_hal)
 endif
 
 $(call soong_config_set_bool, trusty_system_vm, enabled, true)
+$(call soong_config_set_bool, trusty_system_vm, keymint_with_trusted_hal, true)
 $(call soong_config_set, trusty_system_vm, buildtype, $(TARGET_BUILD_VARIANT))
 
 $(call soong_config_set_bool, trusty_tee, enabled, true)
@@ -251,3 +270,4 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
 
 PRODUCT_COPY_FILES += \
     system/core/rootdir/ramdisk_node_list:$(TARGET_COPY_OUT_RAMDISK)/ramdisk_node_list
+

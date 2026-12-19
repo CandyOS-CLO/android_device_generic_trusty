@@ -15,6 +15,9 @@
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(LOCAL_PATH)/qemu_trusty_base.mk)
 
+# Disable dexpreopt since this target does not run Java framework/apps
+WITH_DEXPREOPT := false
+
 # AVF
 $(call inherit-product, packages/modules/Virtualization/apex/product_packages.mk)
 
@@ -25,4 +28,9 @@ PRODUCT_NAME := qemu_trusty_arm64
 PRODUCT_DEVICE := trusty
 PRODUCT_BRAND := Android
 PRODUCT_MODEL := qemu-trusty-arm64
+
+PRODUCT_COPY_FILES += \
+    device/generic/trusty/fstab.trusty:$(TARGET_COPY_OUT_RAMDISK)/fstab.qemu_trusty \
+    device/generic/trusty/fstab.trusty:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.qemu_trusty \
+    device/generic/trusty/init.qemu_trusty.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qemu_trusty.rc \
 
